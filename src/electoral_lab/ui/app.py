@@ -16,6 +16,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from datetime import date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -149,6 +150,11 @@ if READONLY:
     )
 
 
+def fmt_secs(x: float) -> str:
+    m, s = divmod(int(x), 60)
+    return f"{m} min {s:02d} s" if m else f"{s} s"
+
+
 def run_panel() -> None:
     """Panel para lanzar el pipeline desde la interfaz (solo en local)."""
     catalog = provinces()
@@ -170,19 +176,43 @@ def run_panel() -> None:
     sigma = st.slider("Escala σ territorial", 0.4, 1.5, 1.0, 0.1)
     refresh = st.checkbox("Actualizar fuentes antes (requiere red)", value=False)
     if st.button("Ejecutar pipeline", disabled=not (all_provs or provs)):
-        base = [sys.executable, "-m", "electoral_lab.cli.main"]
-        log = ""
-        with st.spinner("Ejecutando… El tiempo depende de las simulaciones y circunscripciones seleccionadas."):
-            if refresh:
-                r0 = subprocess.run([*base, "sources", "refresh"], capture_output=True, text=True, cwd=paths.ROOT)
-                log += r0.stdout + r0.stderr
-            selection = ["--all"] if all_provs else provs
-            cmd = [*base, "run", *selection, "--sims", str(int(nsims)),
+        base = [sys.executable, "-u", "-m", "electoral_lab.cli.main"]
+        selection = ["--all"] if all_provs else provs
+        run_cmd = [*base, "run", *selection, "--sims", str(int(nsims)), "--progress",
                    "--set", f"territorial.sigma_scale={sigma}"]
-            res = subprocess.run(cmd, capture_output=True, text=True, cwd=paths.ROOT)
-            log += res.stdout + res.stderr
+        # Cada fase ocupa un tramo de la barra; la actualización de fuentes (opcional) va primero.
+        stages = ([("Actualizando fuentes…", [*base, "sources", "refresh"])] if refresh else []) \
+            + [("Ejecutando pipeline…", run_cmd)]
+        bar = st.progress(0.0, text="Preparando…")
+        status = st.empty()
+        t0 = time.monotonic()
+        log, failed = "", False
+        for i, (label, cmd) in enumerate(stages):
+            lo, hi = i / len(stages), (i + 1) / len(stages)
+            bar.progress(lo, text=label)
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                    cwd=paths.ROOT, bufsize=1)
+            for line in proc.stdout:
+                if line.startswith("@@PROGRESS\t"):
+                    _, frac, msg = line.rstrip("\n").split("\t", 2)
+                    f = lo + (hi - lo) * float(frac)
+                    elapsed = time.monotonic() - t0
+                    eta = f" · restante aprox. {fmt_secs(elapsed * (1 - f) / f)}" if f > 0.05 else ""
+                    bar.progress(min(f, 1.0), text=f"{msg}  ({f:.0%})")
+                    status.caption(f"Transcurrido: {fmt_secs(elapsed)}{eta}")
+                else:
+                    log += line
+            failed = proc.wait() != 0
+            if failed:
+                break
+        elapsed = time.monotonic() - t0
+        if failed:
+            bar.progress(1.0, text="La ejecución ha fallado")
+        else:
+            bar.progress(1.0, text=f"Completado en {fmt_secs(elapsed)}")
+        status.empty()
         st.code(log[-4000:])
-        if res.returncode:
+        if failed:
             st.error("La ejecución ha fallado. Revisa el registro anterior.")
         st.cache_data.clear()
 

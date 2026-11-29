@@ -1,6 +1,5 @@
 import json
 from pathlib import Path
-from subprocess import CompletedProcess
 from unittest.mock import Mock
 
 import pandas as pd
@@ -10,6 +9,17 @@ from streamlit.testing.v1 import AppTest
 from electoral_lab.storage import paths
 
 APP = Path(__file__).resolve().parents[2] / "src/electoral_lab/ui/app.py"
+
+
+def fake_popen(returncode=0, output="Pipeline completado\n"):
+    """Sustituto de subprocess.Popen que emite líneas de progreso y la salida indicada."""
+    def factory(args, **kwargs):
+        proc = Mock()
+        proc.args = args
+        proc.stdout = iter(["@@PROGRESS\t0.5000\tSimulando…\n", output])
+        proc.wait.return_value = returncode
+        return proc
+    return Mock(side_effect=factory)
 
 
 @pytest.fixture
@@ -43,9 +53,9 @@ def test_no_implicit_selection_and_all_toggle(ui):
 
 @pytest.mark.parametrize("all_provs", [False, True])
 def test_subprocess_receives_atomic_codes_or_all(ui, monkeypatch, all_provs):
-    run = Mock(side_effect=lambda args, **kwargs: CompletedProcess(args, 0, "Pipeline completado", ""))
+    run = fake_popen()
     # app.py se ejecuta como script de Streamlit, no se importa para parchearlo.
-    monkeypatch.setattr("subprocess.run", run)
+    monkeypatch.setattr("subprocess.Popen", run)
     ui.run()
     ui.multiselect[0].set_value(["15", "13", "38"]).run()
     if all_provs:
@@ -59,7 +69,7 @@ def test_subprocess_receives_atomic_codes_or_all(ui, monkeypatch, all_provs):
 
 
 def test_subprocess_failure_is_visible(ui, monkeypatch):
-    monkeypatch.setattr("subprocess.run", lambda args, **kwargs: CompletedProcess(args, 1, "", "Fallo de prueba"))
+    monkeypatch.setattr("subprocess.Popen", fake_popen(1, "Fallo de prueba\n"))
     ui.run()
     ui.multiselect[0].set_value(["15"]).run()
     ui.button[0].click().run()

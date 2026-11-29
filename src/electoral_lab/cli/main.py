@@ -83,6 +83,8 @@ def run_cmd(
     seed: int = typer.Option(None),
     config: Path = typer.Option(None, help="YAML de configuración alternativo"),
     set_: list[str] = typer.Option(None, "--set", help="Sobrescribe claves: territorial.sigma_scale=0.7"),
+    progress: bool = typer.Option(False, "--progress", hidden=True,
+                                  help="Emite líneas @@PROGRESS <fracción> <mensaje> para la interfaz"),
 ):
     """Ejecución completa para los lugares indicados o para todas las circunscripciones con --all."""
     from electoral_lab.geography.catalog import provinces, resolve
@@ -108,7 +110,8 @@ def run_cmd(
             pass
         overrides[k] = v
     cfg = load_config(config, overrides)
-    out = run(codes, cfg, n_sims=sims, pivotal_sims=pivotal_sims, seed=seed, log=typer.echo)
+    emit = (lambda f, m: typer.echo(f"@@PROGRESS\t{f:.4f}\t{m}")) if progress else None
+    out = run(codes, cfg, n_sims=sims, pivotal_sims=pivotal_sims, seed=seed, log=typer.echo, progress=emit)
     typer.echo("")
     _print_report(out)
 

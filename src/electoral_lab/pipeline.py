@@ -67,7 +67,13 @@ def load_tables() -> dict[str, pd.DataFrame]:
 
 
 def run(provinces_pivotal: list[str], cfg: dict | None = None, n_sims: int | None = None,
-        pivotal_sims: int = 4000, seed: int | None = None, log=print) -> Path:
+        pivotal_sims: int = 4000, seed: int | None = None, log=print, progress=None) -> Path:
+    """`progress(fraction, mensaje)` es opcional y se llama con avances monótonos de 0 a 1."""
+    def tick(frac: float, msg: str) -> None:
+        if progress:
+            progress(min(max(frac, 0.0), 1.0), msg)
+
+    tick(0.0, "Cargando datos…")
     cfg = cfg or load_config()
     seed = int(seed if seed is not None else cfg["seed"])
     n_sims = int(n_sims or cfg["n_sims"])
@@ -81,6 +87,7 @@ def run(provinces_pivotal: list[str], cfg: dict | None = None, n_sims: int | Non
     out.mkdir(parents=True, exist_ok=True)
     rng = np.random.default_rng(seed)
 
+    tick(0.02, "Ajustando el agregador nacional de sondeos…")
     log("Ajustando el agregador nacional de sondeos…")
     nf = national.fit(tabs["polls"], reg, cfg)
     nf.summary().to_csv(out / "national_summary.csv", index=False)
@@ -89,6 +96,7 @@ def run(provinces_pivotal: list[str], cfg: dict | None = None, n_sims: int | Non
                  ).to_csv(out / "house_effects.csv", index=False)
     nf.polls_used.to_csv(out / "polls_used.csv", index=False)
 
+    tick(0.12, "Construyendo el modelo territorial…")
     log("Construyendo el modelo territorial…")
     terr = territorial.build(tabs, reg, cfg)
     log(f"  {terr.sigma_model.notes}")
@@ -97,8 +105,11 @@ def run(provinces_pivotal: list[str], cfg: dict | None = None, n_sims: int | Non
     chunks = []
     nat_all = national.sample(nf, n_sims, rng)
     step = 5000
+    tick(0.15, f"Simulando 0 de {n_sims:,} escenarios…")
     for i in range(0, n_sims, step):
         chunks.append(simulate(terr, nat_all.iloc[i:i + step].reset_index(drop=True), cfg, rng))
+        done = min(i + step, n_sims)
+        tick(0.15 + 0.55 * done / n_sims, f"Simulando {done:,} de {n_sims:,} escenarios…")
     sim = chunks[0]
     if len(chunks) > 1:
         from electoral_lab.simulation.engine import SimResult
@@ -108,6 +119,7 @@ def run(provinces_pivotal: list[str], cfg: dict | None = None, n_sims: int | Non
                         np.concatenate([c.seats for c in chunks]), nat_all, max(c.calib_error for c in chunks))
     log(f"  error máximo de calibración nacional: {sim.calib_error:.5f}")
 
+    tick(0.70, "Resumiendo escaños y cuotas por circunscripción…")
     st = sim.seats_total()
     q = st.quantile([0.05, 0.5, 0.95]).T
     largest = st.drop(columns=["OTROS"], errors="ignore").idxmax(axis=1).value_counts(normalize=True)
@@ -139,8 +151,11 @@ def run(provinces_pivotal: list[str], cfg: dict | None = None, n_sims: int | Non
     pd.DataFrame(rows_v).to_csv(out / "votes_province.csv", index=False)
 
     piv_frames, extra = [], {}
-    for code in provinces_pivotal:
-        log(f"Estimando E_p,c en {terr.names[terr.index(code)]}…")
+    for k, code in enumerate(provinces_pivotal):
+        name = terr.names[terr.index(code)]
+        tick(0.78 + 0.18 * k / len(provinces_pivotal),
+             f"Estimando E_p,c en {name} ({k + 1} de {len(provinces_pivotal)})…")
+        log(f"Estimando E_p,c en {name}…")
         res = estimate_province(sim, code, max_sims=pivotal_sims, increments=cfg["pivotal"]["increments"])
         piv_frames.append(to_frame(res, terr))
         for r in res:
@@ -151,6 +166,7 @@ def run(provinces_pivotal: list[str], cfg: dict | None = None, n_sims: int | Non
         pd.concat(piv_frames).to_csv(out / "pivotal.csv", index=False)
     (out / "pivotal_detail.json").write_text(json.dumps(extra, ensure_ascii=False, indent=1))
 
+    tick(0.96, "Guardando resultados…")
     sel = [terr.index(c) for c in provinces_pivotal]
     np.savez_compressed(out / "sims.npz", seats_total=st.to_numpy(np.float32), entities=np.array([str(e) for e in terr.entities]),
                         prov_sel=np.array(provinces_pivotal), seats_sel=sim.seats[:, :, sel],
@@ -167,6 +183,7 @@ def run(provinces_pivotal: list[str], cfg: dict | None = None, n_sims: int | Non
     (out / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=1, default=str))
     catalog.record_run(run_id, None, "full", "ok", manifest)
     log(f"Ejecución guardada en {out.relative_to(paths.ROOT)}")
+    tick(1.0, "Completado")
     return out
 
 
