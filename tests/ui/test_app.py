@@ -27,8 +27,10 @@ def ui(monkeypatch, tmp_path):
     monkeypatch.setattr(paths, "RUNS", tmp_path / "runs")
     monkeypatch.setattr(paths, "ROOT", tmp_path)
     monkeypatch.setattr(paths, "PUBLISHED", tmp_path / "published" / "latest")
-    for var in ("ELECTORAL_LAB_READONLY", "ELECTORAL_LAB_BLACKOUT", "ELECTORAL_LAB_TODAY"):
+    for var in ("ELECTORAL_LAB_READONLY", "ELECTORAL_LAB_BLACKOUT"):
         monkeypatch.delenv(var, raising=False)
+    # Fecha fija fuera de la veda (art. 69.7 LOREG): sin ella, los tests dependen del día en que se ejecutan.
+    monkeypatch.setenv("ELECTORAL_LAB_TODAY", "2026-11-20")
     return AppTest.from_file(str(APP), default_timeout=15)
 
 
